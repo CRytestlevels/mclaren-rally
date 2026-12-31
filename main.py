@@ -15,6 +15,7 @@ from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 import math
 import random
+import traceback
 
 Window.clearcolor = (0.05, 0.08, 0.05, 1)
 
@@ -32,7 +33,7 @@ DRIFT_DECAY = 0.97
 KMH_FACTOR = 0.5
 
 # --- Трасса ---
-TRACK_HALF_W = 200
+TRACK_HALF_W = 100
 TRACK_POINTS = 200
 CHECKPOINT_RADIUS = 70
 NUM_CHECKPOINTS = 6
@@ -104,17 +105,11 @@ class GameWidget(FloatLayout):
         self._init_hud()
         self._init_buttons()
 
-        Window.bind(
-            on_key_down=self._on_key_down,
-            on_key_up=self._on_key_up,
-        )
-
         Clock.schedule_interval(self.update, 1 / 60)
 
-    # --- инициализация ---
     def _init_track(self):
-        r_x = 1800.0
-        r_y = 1200.0
+        r_x = 1400.0
+        r_y = 1000.0
         self.track_rx, self.track_ry = r_x, r_y
         self.track_points = []
         for i in range(TRACK_POINTS):
@@ -124,7 +119,7 @@ class GameWidget(FloatLayout):
     def _init_player(self):
         self.player = PlayerCar(
             self.track_points[0][0], self.track_points[0][1],
-            math.pi / 2,  # едем по часовой
+            math.pi / 2,
         )
 
     def _init_opponents(self):
@@ -133,11 +128,8 @@ class GameWidget(FloatLayout):
             start_a = 2 * math.pi * (i + 1) / 4
             ang_speed = 0.5 + i * 0.08
             self.opponents.append(OpponentCar(
-                self.track_rx, self.track_ry, 0, 0, 0, 0,
+                self.track_rx, self.track_ry, start_a, ang_speed,
             ))
-            opp = self.opponents[-1]
-            opp.__init__(0, 0, self.track_rx, self.track_ry,
-                         start_a, ang_speed)
 
     def _init_checkpoints(self):
         self.checkpoints = []
@@ -155,15 +147,16 @@ class GameWidget(FloatLayout):
             self._push_cam = PushMatrix()
             self._cam_translate = Translate(0, 0)
 
+            # Трасса: безопасные тонкие линии вместо width=400
             self._track_color = Color(0.22, 0.22, 0.25, 1)
-            self._track_line = Line(points=[], width=TRACK_HALF_W * 2)
+            self._track_line = Line(points=[], width=dp(18))
 
             self._border_color = Color(0.9, 0.9, 0.9, 1)
-            self._border_l = Line(points=[], width=3)
-            self._border_r = Line(points=[], width=3)
+            self._border_l = Line(points=[], width=dp(2))
+            self._border_r = Line(points=[], width=dp(2))
 
             self._cp_color = Color(0.1, 0.9, 0.3, 1)
-            self._cp_lines = [Line(points=[], width=4) for _ in self.checkpoints]
+            self._cp_lines = [Line(points=[], width=dp(3)) for _ in self.checkpoints]
 
             self._opp_color = Color(0.9, 0.2, 0.2, 1)
             self._opp_pushes = []
@@ -267,7 +260,6 @@ class GameWidget(FloatLayout):
             color=(0.4, 0.4, 0.4, 0.9),
         )
 
-    # --- пауза ---
     def _toggle_pause(self, *_):
         self.paused = not self.paused
         if self.paused:
@@ -277,34 +269,6 @@ class GameWidget(FloatLayout):
             Clock.schedule_interval(self.update, 1 / 60)
             self.btn_stop.text = "STOP"
 
-    # --- клавиатура ---
-    def _on_key_down(self, window, key, *args):
-        if key in (276, ord('a'), ord('A')):
-            self.input['left'] = True
-        elif key in (275, ord('d'), ord('D')):
-            self.input['right'] = True
-        elif key in (274, ord('s'), ord('S')):
-            self.input['brake'] = True
-        elif key in (273, ord('w'), ord('W')):
-            self.input['gas'] = True
-        elif key == ord(' '):
-            self.input['handbrake'] = True
-        elif key == ord('p'):
-            self._toggle_pause()
-
-    def _on_key_up(self, window, key, *args):
-        if key in (276, ord('a'), ord('A')):
-            self.input['left'] = False
-        elif key in (275, ord('d'), ord('D')):
-            self.input['right'] = False
-        elif key in (274, ord('s'), ord('S')):
-            self.input['brake'] = False
-        elif key in (273, ord('w'), ord('W')):
-            self.input['gas'] = False
-        elif key == ord(' '):
-            self.input['handbrake'] = False
-
-    # --- игровой цикл ---
     def update(self, dt):
         if self.finished:
             return
@@ -312,7 +276,6 @@ class GameWidget(FloatLayout):
         self.elapsed += dt
         inp = self.input
 
-        # Ускорение
         if inp['brake'] and self.player.speed <= 0.01:
             accel = -REVERSE_ACCEL
         elif inp['brake']:
@@ -336,7 +299,6 @@ class GameWidget(FloatLayout):
 
         self.player.speed = max(REVERSE_MAX, min(MAX_SPEED, self.player.speed))
 
-        # Руль
         turn = TURN_SPEED * dt
         if inp['handbrake']:
             turn *= DRIFT_TURN_MULT
@@ -345,11 +307,9 @@ class GameWidget(FloatLayout):
         if inp['right']:
             self.player.angle -= turn
 
-        # Движение
         self.player.x += math.cos(self.player.angle) * self.player.speed * dt
         self.player.y += math.sin(self.player.angle) * self.player.speed * dt
 
-        # Вне трассы — замедление
         on_track = False
         for x, y in self.track_points:
             dx = x - self.player.x
@@ -360,11 +320,9 @@ class GameWidget(FloatLayout):
         if not on_track and abs(self.player.speed) > 60:
             self.player.speed *= 0.96
 
-        # Соперники
         for opp in self.opponents:
             opp.update(dt)
 
-        # Чекпоинты
         for cp in self.checkpoints:
             if not cp.passed:
                 dx = cp.x - self.player.x
@@ -379,13 +337,11 @@ class GameWidget(FloatLayout):
             Clock.unschedule(self.update)
             self.lbl_cp.text = f"FINISH {self.elapsed:.1f} S"
 
-        # Камера
         self.cam_x = -self.player.x + Window.width / 2
         self.cam_y = -self.player.y + Window.height / 2
 
         self._render()
 
-        # HUD
         kmh = int(abs(self.player.speed) * KMH_FACTOR)
         prefix = "R " if self.player.speed < -1 else ""
         self.lbl_speed.text = f"{prefix}{kmh} KM/H"
@@ -393,7 +349,6 @@ class GameWidget(FloatLayout):
         if not self.finished:
             self.lbl_cp.text = f"CP {passed}/{NUM_CHECKPOINTS}"
 
-    # --- рендер ---
     def _render(self):
         self._bg_rect.pos = (0, 0)
         self._bg_rect.size = Window.size
@@ -401,13 +356,11 @@ class GameWidget(FloatLayout):
         self._cam_translate.x = self.cam_x
         self._cam_translate.y = self.cam_y
 
-        # Трасса
         pts = []
         for x, y in self.track_points:
             pts.extend([x, y])
         self._track_line.points = pts
 
-        # Границы (смещение по перпендикуляру)
         lp, rp = [], []
         n = len(self.track_points)
         for i, (x, y) in enumerate(self.track_points):
@@ -421,7 +374,6 @@ class GameWidget(FloatLayout):
         self._border_l.points = lp
         self._border_r.points = rp
 
-        # Чекпоинты
         for i, cp in enumerate(self.checkpoints):
             if cp.passed:
                 self._cp_lines[i].points = []
@@ -433,13 +385,11 @@ class GameWidget(FloatLayout):
                     cp.x - s, cp.y - s,
                 ]
 
-        # Соперники
         for i, opp in enumerate(self.opponents):
             self._opp_translates[i].x = opp.x
             self._opp_translates[i].y = opp.y
             self._opp_rotates[i].angle = math.degrees(opp.heading)
 
-        # Игрок
         self._p_translate.x = self.player.x
         self._p_translate.y = self.player.y
         self._p_rotate.angle = math.degrees(self.player.angle)
@@ -447,7 +397,17 @@ class GameWidget(FloatLayout):
 
 class RallyApp(App):
     def build(self):
-        return GameWidget()
+        try:
+            return GameWidget()
+        except Exception:
+            err = traceback.format_exc()
+            return Label(
+                text=f"ERROR:\n{err}",
+                font_size='11sp',
+                color=(1, 0.3, 0.3, 1),
+                halign='left',
+                valign='top',
+            )
 
 
 if __name__ == "__main__":
