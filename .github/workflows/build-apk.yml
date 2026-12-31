@@ -18,22 +18,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             git zip unzip curl wget \
-            openjdk-17-jdk \
             autoconf libtool pkg-config \
             zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev automake build-essential
 
-      - name: Switch default Java to 17
+      - name: Verify Java 17
         run: |
-          sudo update-alternatives --set java /usr/lib/jvm/java-17-openjdk-amd64/bin/java || true
-          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
-          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> $GITHUB_PATH
           java -version
+          echo "JAVA_HOME=$JAVA_HOME"
 
       - name: Install Buildozer and compatible Cython
         run: |
           python3 -m pip install --upgrade pip wheel setuptools
-          python3 -m pip install buildozer==1.5.0 cython==0.29.36
+          python3 -m pip install buildozer==1.5.0 cython==0.29.33
 
       - name: Install Android SDK cmdline-tools & stable build-tools
         run: |
@@ -53,7 +50,7 @@ jobs:
           ln -sf "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$SDK_ROOT/tools/bin/sdkmanager"
 
           yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
-          yes | sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;35.0.0"
+          yes | sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-30" "platforms;android-33" "build-tools;35.0.0"
 
       - name: Build APK
         run: yes | buildozer -v android debug
