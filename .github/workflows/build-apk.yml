@@ -13,6 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Preinstall stable build-tools
+        run: |
+          yes | sdkmanager "platform-tools" "platforms;android-33" "build-tools;37.0.0" > /dev/null 2>&1 || true
+
       - name: Build APK
         run: yes | buildozer -v android debug
 
