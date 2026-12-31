@@ -6,7 +6,7 @@ from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import (
     Color, Line, Rotate, PushMatrix, PopMatrix,
-    Translate, Rectangle, Ellipse,
+    Translate, Rectangle,
 )
 from kivy.metrics import dp
 from kivy.uix.button import Button
@@ -14,7 +14,6 @@ from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 import math
-import random
 import traceback
 
 Window.clearcolor = (0.05, 0.08, 0.05, 1)
@@ -89,6 +88,7 @@ class GameWidget(FloatLayout):
         self.finished = False
         self.elapsed = 0.0
         self.finish_time = 0.0
+        self._track_drawn = False
 
         self._init_track()
         self._init_player()
@@ -104,6 +104,11 @@ class GameWidget(FloatLayout):
 
         self._init_hud()
         self._init_buttons()
+
+        Window.bind(
+            on_key_down=self._on_key_down,
+            on_key_up=self._on_key_up,
+        )
 
         Clock.schedule_interval(self.update, 1 / 60)
 
@@ -127,8 +132,9 @@ class GameWidget(FloatLayout):
         for i in range(3):
             start_a = 2 * math.pi * (i + 1) / 4
             ang_speed = 0.5 + i * 0.08
+            # ИСПРАВЛЕНО: передаём центр (0, 0) и радиусы трассы (rx, ry)
             self.opponents.append(OpponentCar(
-                self.track_rx, self.track_ry, start_a, ang_speed,
+                0, 0, self.track_rx, self.track_ry, start_a, ang_speed,
             ))
 
     def _init_checkpoints(self):
@@ -147,7 +153,6 @@ class GameWidget(FloatLayout):
             self._push_cam = PushMatrix()
             self._cam_translate = Translate(0, 0)
 
-            # Трасса: безопасные тонкие линии вместо width=400
             self._track_color = Color(0.22, 0.22, 0.25, 1)
             self._track_line = Line(points=[], width=dp(18))
 
@@ -269,6 +274,32 @@ class GameWidget(FloatLayout):
             Clock.schedule_interval(self.update, 1 / 60)
             self.btn_stop.text = "STOP"
 
+    def _on_key_down(self, window, key, *args):
+        if key in (276, ord('a'), ord('A')):
+            self.input['left'] = True
+        elif key in (275, ord('d'), ord('D')):
+            self.input['right'] = True
+        elif key in (274, ord('s'), ord('S')):
+            self.input['brake'] = True
+        elif key in (273, ord('w'), ord('W')):
+            self.input['gas'] = True
+        elif key == ord(' '):
+            self.input['handbrake'] = True
+        elif key == ord('p'):
+            self._toggle_pause()
+
+    def _on_key_up(self, window, key, *args):
+        if key in (276, ord('a'), ord('A')):
+            self.input['left'] = False
+        elif key in (275, ord('d'), ord('D')):
+            self.input['right'] = False
+        elif key in (274, ord('s'), ord('S')):
+            self.input['brake'] = False
+        elif key in (273, ord('w'), ord('W')):
+            self.input['gas'] = False
+        elif key == ord(' '):
+            self.input['handbrake'] = False
+
     def update(self, dt):
         if self.finished:
             return
@@ -356,23 +387,26 @@ class GameWidget(FloatLayout):
         self._cam_translate.x = self.cam_x
         self._cam_translate.y = self.cam_y
 
-        pts = []
-        for x, y in self.track_points:
-            pts.extend([x, y])
-        self._track_line.points = pts
+        # Трассу и границы рисуем один раз (оптимизация для мобилок)
+        if not self._track_drawn:
+            pts = []
+            for x, y in self.track_points:
+                pts.extend([x, y])
+            self._track_line.points = pts
 
-        lp, rp = [], []
-        n = len(self.track_points)
-        for i, (x, y) in enumerate(self.track_points):
-            x1, y1 = self.track_points[(i - 1) % n]
-            x2, y2 = self.track_points[(i + 1) % n]
-            dx, dy = x2 - x1, y2 - y1
-            length = math.sqrt(dx * dx + dy * dy) or 1
-            nx, ny = -dy / length, dx / length
-            lp.extend([x + nx * TRACK_HALF_W, y + ny * TRACK_HALF_W])
-            rp.extend([x - nx * TRACK_HALF_W, y - ny * TRACK_HALF_W])
-        self._border_l.points = lp
-        self._border_r.points = rp
+            lp, rp = [], []
+            n = len(self.track_points)
+            for i, (x, y) in enumerate(self.track_points):
+                x1, y1 = self.track_points[(i - 1) % n]
+                x2, y2 = self.track_points[(i + 1) % n]
+                dx, dy = x2 - x1, y2 - y1
+                length = math.sqrt(dx * dx + dy * dy) or 1
+                nx, ny = -dy / length, dx / length
+                lp.extend([x + nx * TRACK_HALF_W, y + ny * TRACK_HALF_W])
+                rp.extend([x - nx * TRACK_HALF_W, y - ny * TRACK_HALF_W])
+            self._border_l.points = lp
+            self._border_r.points = rp
+            self._track_drawn = True
 
         for i, cp in enumerate(self.checkpoints):
             if cp.passed:
