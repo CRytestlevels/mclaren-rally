@@ -1,24 +1,33 @@
 """
-McLaren Rally — top-down racing game for Android (Kivy).
+McLaren Rally — Kivy game for Android.
+Menu + Settings concept + top-down racing.
 """
+import math
+import traceback
+
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import (
-    Color, Line, Rotate, PushMatrix, PopMatrix,
-    Translate, Rectangle,
+    Color, Line, Mesh, Ellipse, Rectangle, RoundedRectangle,
+    PushMatrix, PopMatrix, Translate, Rotate,
 )
 from kivy.metrics import dp
+from kivy.properties import NumericProperty
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
+from kivy.uix.screenmanager import ScreenManager, Screen, NoTransition
 from kivy.uix.widget import Widget
-import math
-import traceback
 
-Window.clearcolor = (0.05, 0.08, 0.05, 1)
+Window.clearcolor = (0.02, 0.02, 0.03, 1)
 
-# --- Физика ---
+ORANGE = (1.0, 0.34, 0.02, 1.0)
+ORANGE_LIGHT = (1.0, 0.48, 0.10, 1.0)
+TEXT = (0.92, 0.92, 0.94, 1.0)
+DARK = (0.045, 0.045, 0.05, 1.0)
+
+# --- Физика игры ---
 ACCEL = 200.0
 GAS_ACCEL = 200.0
 BRAKE_DECEL = 250.0
@@ -37,7 +46,304 @@ TRACK_POINTS = 200
 CHECKPOINT_RADIUS = 70
 NUM_CHECKPOINTS = 6
 
+# --- Настройки по умолчанию ---
+DEFAULT_SETTINGS = {
+    "brightness": 0.70,
+    "resolution": 0,          # 0=По умолчанию, 1=1280x720, 2=1920x1080, 3=Авто
+    "fullscreen": True,
+    "motion_blur": False,
+    "texture_quality": 2,     # 0=Низкое, 1=Среднее, 2=Высокое
+    "music_vol": 0.70,
+    "sfx_vol": 0.80,
+    "vibration": True,
+    "controls_side": 0,       # 0=Стандарт, 1=Зеркально
+    "button_scale": 1.00,
+    "steer_sens": 0.70,
+    "auto_gas": False,
+}
 
+RESOLUTION_OPTIONS = ["По умолчанию", "1280x720", "1920x1080", "Авто"]
+TEXTURE_OPTIONS = ["Низкое", "Среднее", "Высокое"]
+CONTROLS_SIDE_OPTIONS = ["Стандарт", "Зеркально"]
+
+
+# ---------------------------------------------------------------------------
+#  Скошенная кнопка меню
+# ---------------------------------------------------------------------------
+class SkewMenuButton(Button):
+    def __init__(self, **kwargs):
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        kwargs.setdefault("color", (1, 1, 1, 1))
+        kwargs.setdefault("font_size", dp(20))
+        kwargs.setdefault("bold", True)
+        kwargs.setdefault("italic", True)
+        kwargs.setdefault("halign", "center")
+        kwargs.setdefault("valign", "middle")
+        super().__init__(**kwargs)
+        self.pressed_anim = NumericProperty(0.0)
+
+        with self.canvas.before:
+            self._push = PushMatrix()
+            self._move_center = Translate(0, 0)
+            self._scale = Translate(0, 0)
+            self._move_back = Translate(0, 0)
+
+            self._fill_color = Color(0.08, 0.08, 0.09, 0.92)
+            self._fill_mesh = Mesh(
+                vertices=[0, 0, 0, 0] * 4,
+                indices=[0, 1, 2, 0, 2, 3],
+                mode="triangles",
+            )
+            self._accent_color = Color(1.0, 0.34, 0.02, 0.0)
+            self._accent_line = Line(points=[], close=True, width=dp(2))
+
+        with self.canvas.after:
+            self._pop = PopMatrix()
+
+        self.bind(pos=self._redraw, size=self._redraw, state=self._on_state)
+
+    def _skew(self):
+        return self.height * 0.42
+
+    def _quad(self, shift=0.0):
+        x, y, w, h = self.x + shift, self.y, self.width, self.height
+        s = self._skew()
+        return [
+            (x, y),
+            (x + w - s, y),
+            (x + w, y + h),
+            (x + s, y + h),
+        ]
+
+    def collide_point(self, x, y):
+        if not (self.y <= y <= self.y + self.height):
+            return False
+        if self.height <= 0 or self.width <= 0:
+            return False
+        px = x - self.x
+        py = y - self.y
+        shift = (py / self.height) * self._skew()
+        return shift <= px <= (self.width - self._skew()) + shift
+
+    def _redraw(self, *_):
+        cx, cy = self.center
+        self._move_center.x = cx
+        self._move_center.y = cy
+        self._move_back.x = -cx
+        self._move_back.y = -cy
+        self._scale.x = self.pressed_anim * -dp(6)
+        self._scale.y = self.pressed_anim * dp(2)
+
+        pts = self._quad()
+        verts = []
+        for px, py in pts:
+            verts.extend([px, py, 0.0, 0.0])
+        self._fill_mesh.vertices = verts
+
+        apts = self._quad(shift=self.pressed_anim * dp(4))
+        self._accent_line.points = [c for p in apts for c in p]
+
+    def _on_state(self, *_):
+        if self.state == "down":
+            self._fill_color.rgba = (0.22, 0.12, 0.06, 0.96)
+            self._accent_color.rgba = (1.0, 0.34, 0.02, 1.0)
+            self.pressed_anim = 1.0
+        else:
+            self._fill_color.rgba = (0.08, 0.08, 0.09, 0.92)
+            self._accent_color.rgba = (1.0, 0.34, 0.02, 0.0)
+            self.pressed_anim = 0.0
+        self._redraw()
+
+
+# ---------------------------------------------------------------------------
+#  Фон меню + силуэт машины McLaren
+# ---------------------------------------------------------------------------
+class MenuBackdrop(Widget):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    @staticmethod
+    def _fan(points, cx, cy):
+        verts = []
+        n = len(points) // 2
+        for i in range(n):
+            x1, y1 = points[i * 2], points[i * 2 + 1]
+            x2, y2 = points[((i + 1) % n) * 2], points[((i + 1) % n) * 2 + 1]
+            verts.extend([cx, cy, 0, 0, x1, y1, 0, 0, x2, y2, 0, 0])
+        return verts
+
+    def _redraw(self, *_):
+        self.canvas.clear()
+        x, y, w, h = self.x, self.y, self.width, self.height
+        if w <= 0 or h <= 0:
+            return
+
+        with self.canvas:
+            Color(0.95, 0.96, 0.97, 1)
+            Rectangle(pos=(x, y), size=(w, h))
+
+            Color(0.86, 0.88, 0.91, 1)
+            buildings = [
+                (0.02, 0.42, 0.06, 0.28), (0.08, 0.48, 0.05, 0.22),
+                (0.14, 0.40, 0.07, 0.30), (0.22, 0.52, 0.05, 0.18),
+                (0.28, 0.38, 0.08, 0.32), (0.37, 0.46, 0.06, 0.24),
+                (0.44, 0.42, 0.07, 0.28), (0.53, 0.50, 0.05, 0.20),
+                (0.60, 0.39, 0.08, 0.31), (0.69, 0.45, 0.06, 0.25),
+                (0.76, 0.40, 0.07, 0.30), (0.84, 0.48, 0.05, 0.22),
+                (0.90, 0.42, 0.08, 0.28),
+            ]
+            for bx, by, bw, bh in buildings:
+                Rectangle(
+                    pos=(x + w * bx, y + h * by),
+                    size=(w * bw, h * bh),
+                )
+
+            Color(0.16, 0.16, 0.18, 1)
+            road_pts = [
+                x, y,
+                x + w, y,
+                x + w, y + h * 0.28,
+                x, y + h * 0.44,
+            ]
+            Mesh(
+                vertices=[
+                    road_pts[0], road_pts[1], 0, 0,
+                    road_pts[2], road_pts[3], 0, 0,
+                    road_pts[4], road_pts[5], 0, 0,
+                    road_pts[6], road_pts[7], 0, 0,
+                ],
+                indices=[0, 1, 2, 0, 2, 3],
+                mode="triangles",
+            )
+
+            Color(0.95, 0.95, 0.95, 0.9)
+            dashes = [
+                (0.03, 0.10, 0.06, 0.025),
+                (0.14, 0.08, 0.09, 0.03),
+                (0.30, 0.05, 0.14, 0.035),
+                (0.50, 0.02, 0.20, 0.04),
+            ]
+            for dx, dy, dw, dh in dashes:
+                Mesh(
+                    vertices=[
+                        x + w * dx, y + h * dy, 0, 0,
+                        x + w * (dx + dw), y + h * dy, 0, 0,
+                        x + w * (dx + dw + 0.03), y + h * (dy + dh), 0, 0,
+                        x + w * (dx + 0.03), y + h * (dy + dh), 0, 0,
+                    ],
+                    indices=[0, 1, 2, 0, 2, 3],
+                    mode="triangles",
+                )
+
+            cx0 = x + w * 0.24
+            cy0 = y + h * 0.12
+            cw = w * 0.44
+            ch = h * 0.38
+
+            Color(0, 0, 0, 0.45)
+            Ellipse(
+                pos=(cx0 + cw * 0.02, cy0 + ch * 0.01),
+                size=(cw * 0.96, ch * 0.14),
+            )
+
+            Color(0.08, 0.08, 0.09, 1)
+            Mesh(
+                vertices=self._fan([
+                    cx0 + cw * 0.02, cy0 + ch * 0.55,
+                    cx0 + cw * 0.14, cy0 + ch * 0.58,
+                    cx0 + cw * 0.13, cy0 + ch * 0.72,
+                    cx0 + cw * 0.01, cy0 + ch * 0.68,
+                ], cx0 + cw * 0.07, cy0 + ch * 0.63),
+                mode="triangles",
+            )
+
+            for wx in (0.18, 0.72):
+                Color(0.04, 0.04, 0.05, 1)
+                Ellipse(
+                    pos=(cx0 + cw * wx, cy0 + ch * 0.04),
+                    size=(ch * 0.34, ch * 0.34),
+                )
+                Color(0.25, 0.25, 0.28, 1)
+                Ellipse(
+                    pos=(cx0 + cw * wx + ch * 0.06, cy0 + ch * 0.10),
+                    size=(ch * 0.22, ch * 0.22),
+                )
+                Color(0.05, 0.05, 0.06, 1)
+                Ellipse(
+                    pos=(cx0 + cw * wx + ch * 0.11, cy0 + ch * 0.15),
+                    size=(ch * 0.12, ch * 0.12),
+                )
+
+            body = [
+                cx0 + cw * 0.05, cy0 + ch * 0.26,
+                cx0 + cw * 0.96, cy0 + ch * 0.24,
+                cx0 + cw * 0.99, cy0 + ch * 0.36,
+                cx0 + cw * 0.92, cy0 + ch * 0.52,
+                cx0 + cw * 0.78, cy0 + ch * 0.60,
+                cx0 + cw * 0.62, cy0 + ch * 0.67,
+                cx0 + cw * 0.35, cy0 + ch * 0.68,
+                cx0 + cw * 0.15, cy0 + ch * 0.50,
+                cx0 + cw * 0.04, cy0 + ch * 0.38,
+            ]
+            Color(*ORANGE)
+            Mesh(
+                vertices=self._fan(body, cx0 + cw * 0.5, cy0 + ch * 0.42),
+                mode="triangles",
+            )
+
+            Color(0.10, 0.08, 0.07, 1)
+            Mesh(
+                vertices=self._fan([
+                    cx0 + cw * 0.08, cy0 + ch * 0.26,
+                    cx0 + cw * 0.94, cy0 + ch * 0.24,
+                    cx0 + cw * 0.92, cy0 + ch * 0.31,
+                    cx0 + cw * 0.14, cy0 + ch * 0.33,
+                ], cx0 + cw * 0.5, cy0 + ch * 0.29),
+                mode="triangles",
+            )
+
+            cabin = [
+                cx0 + cw * 0.34, cy0 + ch * 0.66,
+                cx0 + cw * 0.60, cy0 + ch * 0.66,
+                cx0 + cw * 0.76, cy0 + ch * 0.55,
+                cx0 + cw * 0.55, cy0 + ch * 0.53,
+                cx0 + cw * 0.42, cy0 + ch * 0.55,
+            ]
+            Color(0.05, 0.05, 0.06, 1)
+            Mesh(
+                vertices=self._fan(cabin, cx0 + cw * 0.54, cy0 + ch * 0.59),
+                mode="triangles",
+            )
+
+            Color(0.10, 0.10, 0.12, 1)
+            Mesh(
+                vertices=self._fan([
+                    cx0 + cw * 0.46, cy0 + ch * 0.36,
+                    cx0 + cw * 0.63, cy0 + ch * 0.42,
+                    cx0 + cw * 0.60, cy0 + ch * 0.53,
+                    cx0 + cw * 0.46, cy0 + ch * 0.47,
+                ], cx0 + cw * 0.54, cy0 + ch * 0.44),
+                mode="triangles",
+            )
+
+            Color(1.0, 0.97, 0.85, 1)
+            Mesh(
+                vertices=self._fan([
+                    cx0 + cw * 0.84, cy0 + ch * 0.40,
+                    cx0 + cw * 0.94, cy0 + ch * 0.41,
+                    cx0 + cw * 0.92, cy0 + ch * 0.46,
+                    cx0 + cw * 0.85, cy0 + ch * 0.45,
+                ], cx0 + cw * 0.89, cy0 + ch * 0.43),
+                mode="triangles",
+            )
+
+
+# ---------------------------------------------------------------------------
+#  Игровые классы
+# ---------------------------------------------------------------------------
 class GameObject:
     def __init__(self, x=0, y=0, angle=0.0):
         self.x = x
@@ -78,8 +384,9 @@ class Checkpoint:
 
 
 class GameWidget(FloatLayout):
-    def __init__(self, **kwargs):
+    def __init__(self, on_exit_to_menu=None, **kwargs):
         super().__init__(**kwargs)
+        self.on_exit_to_menu = on_exit_to_menu
         self.input = {
             'left': False, 'right': False, 'brake': False,
             'gas': False, 'handbrake': False,
@@ -89,6 +396,7 @@ class GameWidget(FloatLayout):
         self.elapsed = 0.0
         self.finish_time = 0.0
         self._track_drawn = False
+        self._finished_ui = None
 
         self._init_track()
         self._init_player()
@@ -104,11 +412,6 @@ class GameWidget(FloatLayout):
 
         self._init_hud()
         self._init_buttons()
-
-        Window.bind(
-            on_key_down=self._on_key_down,
-            on_key_up=self._on_key_up,
-        )
 
         Clock.schedule_interval(self.update, 1 / 60)
 
@@ -132,7 +435,6 @@ class GameWidget(FloatLayout):
         for i in range(3):
             start_a = 2 * math.pi * (i + 1) / 4
             ang_speed = 0.5 + i * 0.08
-            # ИСПРАВЛЕНО: передаём центр (0, 0) и радиусы трассы (rx, ry)
             self.opponents.append(OpponentCar(
                 0, 0, self.track_rx, self.track_ry, start_a, ang_speed,
             ))
@@ -179,9 +481,12 @@ class GameWidget(FloatLayout):
                 self._opp_rotates.append(r)
                 self._opp_rects.append(rc)
 
+            # Игрок + след (внутри трансформации игрока)
             self._p_push = PushMatrix()
             self._p_translate = Translate(0, 0)
             self._p_rotate = Rotate(angle=0, origin=(0, 0))
+            self._trail_color = Color(1.0, 0.34, 0.02, 0.0)
+            self._trail_rect = Rectangle(pos=(-28, -17), size=(56, 34))
             self._p_color = Color(1.0, 0.34, 0.02, 1)
             self._p_body = Rectangle(pos=(-20, -12), size=(40, 24))
             self._p_wind_color = Color(0.1, 0.1, 0.15, 1)
@@ -190,11 +495,15 @@ class GameWidget(FloatLayout):
 
             self._pop_cam = PopMatrix()
 
+            # Затемнение яркости
+            self._dim_color = Color(0, 0, 0, 0.0)
+            self._dim_rect = Rectangle(pos=(0, 0), size=Window.size)
+
     def _init_hud(self):
         self.lbl_speed = Label(
             text="0 KM/H", size_hint=(None, None),
             size=(dp(220), dp(40)),
-            pos_hint={"x": 0.02, "top": 0.98},
+            pos_hint={"x": 0.10, "top": 0.98},
             font_size=dp(22), bold=True, color=(1, 1, 1, 1),
         )
         self.add_widget(self.lbl_speed)
@@ -202,7 +511,7 @@ class GameWidget(FloatLayout):
         self.lbl_time = Label(
             text="0.0 S", size_hint=(None, None),
             size=(dp(220), dp(34)),
-            pos_hint={"x": 0.02, "top": 0.92},
+            pos_hint={"x": 0.10, "top": 0.92},
             font_size=dp(18), bold=True, color=(1.0, 0.6, 0.2, 1),
         )
         self.add_widget(self.lbl_time)
@@ -210,7 +519,7 @@ class GameWidget(FloatLayout):
         self.lbl_cp = Label(
             text=f"CP 0/{NUM_CHECKPOINTS}", size_hint=(None, None),
             size=(dp(220), dp(34)),
-            pos_hint={"x": 0.02, "top": 0.87},
+            pos_hint={"x": 0.10, "top": 0.87},
             font_size=dp(18), bold=True, color=(0.4, 1.0, 0.4, 1),
         )
         self.add_widget(self.lbl_cp)
@@ -264,185 +573,6 @@ class GameWidget(FloatLayout):
             release=self._toggle_pause,
             color=(0.4, 0.4, 0.4, 0.9),
         )
-
-    def _toggle_pause(self, *_):
-        self.paused = not self.paused
-        if self.paused:
-            Clock.unschedule(self.update)
-            self.btn_stop.text = "PLAY"
-        else:
-            Clock.schedule_interval(self.update, 1 / 60)
-            self.btn_stop.text = "STOP"
-
-    def _on_key_down(self, window, key, *args):
-        if key in (276, ord('a'), ord('A')):
-            self.input['left'] = True
-        elif key in (275, ord('d'), ord('D')):
-            self.input['right'] = True
-        elif key in (274, ord('s'), ord('S')):
-            self.input['brake'] = True
-        elif key in (273, ord('w'), ord('W')):
-            self.input['gas'] = True
-        elif key == ord(' '):
-            self.input['handbrake'] = True
-        elif key == ord('p'):
-            self._toggle_pause()
-
-    def _on_key_up(self, window, key, *args):
-        if key in (276, ord('a'), ord('A')):
-            self.input['left'] = False
-        elif key in (275, ord('d'), ord('D')):
-            self.input['right'] = False
-        elif key in (274, ord('s'), ord('S')):
-            self.input['brake'] = False
-        elif key in (273, ord('w'), ord('W')):
-            self.input['gas'] = False
-        elif key == ord(' '):
-            self.input['handbrake'] = False
-
-    def update(self, dt):
-        if self.finished:
-            return
-
-        self.elapsed += dt
-        inp = self.input
-
-        if inp['brake'] and self.player.speed <= 0.01:
-            accel = -REVERSE_ACCEL
-        elif inp['brake']:
-            accel = -BRAKE_DECEL
-        elif inp['handbrake']:
-            accel = 0.0
-        elif inp['gas']:
-            accel = ACCEL + GAS_ACCEL
-        else:
-            accel = ACCEL
-
-        self.player.speed += accel * dt
-
-        if inp['handbrake']:
-            self.player.speed *= DRIFT_DECAY
-
-        if self.player.speed > 0:
-            self.player.speed -= FRICTION * dt
-        elif self.player.speed < 0:
-            self.player.speed += FRICTION * dt
-
-        self.player.speed = max(REVERSE_MAX, min(MAX_SPEED, self.player.speed))
-
-        turn = TURN_SPEED * dt
-        if inp['handbrake']:
-            turn *= DRIFT_TURN_MULT
-        if inp['left']:
-            self.player.angle += turn
-        if inp['right']:
-            self.player.angle -= turn
-
-        self.player.x += math.cos(self.player.angle) * self.player.speed * dt
-        self.player.y += math.sin(self.player.angle) * self.player.speed * dt
-
-        on_track = False
-        for x, y in self.track_points:
-            dx = x - self.player.x
-            dy = y - self.player.y
-            if math.sqrt(dx * dx + dy * dy) < TRACK_HALF_W + 30:
-                on_track = True
-                break
-        if not on_track and abs(self.player.speed) > 60:
-            self.player.speed *= 0.96
-
-        for opp in self.opponents:
-            opp.update(dt)
-
-        for cp in self.checkpoints:
-            if not cp.passed:
-                dx = cp.x - self.player.x
-                dy = cp.y - self.player.y
-                if math.sqrt(dx * dx + dy * dy) < CHECKPOINT_RADIUS:
-                    cp.passed = True
-
-        passed = sum(1 for cp in self.checkpoints if cp.passed)
-        if passed == NUM_CHECKPOINTS:
-            self.finished = True
-            self.finish_time = self.elapsed
-            Clock.unschedule(self.update)
-            self.lbl_cp.text = f"FINISH {self.elapsed:.1f} S"
-
-        self.cam_x = -self.player.x + Window.width / 2
-        self.cam_y = -self.player.y + Window.height / 2
-
-        self._render()
-
-        kmh = int(abs(self.player.speed) * KMH_FACTOR)
-        prefix = "R " if self.player.speed < -1 else ""
-        self.lbl_speed.text = f"{prefix}{kmh} KM/H"
-        self.lbl_time.text = f"{self.elapsed:.1f} S"
-        if not self.finished:
-            self.lbl_cp.text = f"CP {passed}/{NUM_CHECKPOINTS}"
-
-    def _render(self):
-        self._bg_rect.pos = (0, 0)
-        self._bg_rect.size = Window.size
-
-        self._cam_translate.x = self.cam_x
-        self._cam_translate.y = self.cam_y
-
-        # Трассу и границы рисуем один раз (оптимизация для мобилок)
-        if not self._track_drawn:
-            pts = []
-            for x, y in self.track_points:
-                pts.extend([x, y])
-            self._track_line.points = pts
-
-            lp, rp = [], []
-            n = len(self.track_points)
-            for i, (x, y) in enumerate(self.track_points):
-                x1, y1 = self.track_points[(i - 1) % n]
-                x2, y2 = self.track_points[(i + 1) % n]
-                dx, dy = x2 - x1, y2 - y1
-                length = math.sqrt(dx * dx + dy * dy) or 1
-                nx, ny = -dy / length, dx / length
-                lp.extend([x + nx * TRACK_HALF_W, y + ny * TRACK_HALF_W])
-                rp.extend([x - nx * TRACK_HALF_W, y - ny * TRACK_HALF_W])
-            self._border_l.points = lp
-            self._border_r.points = rp
-            self._track_drawn = True
-
-        for i, cp in enumerate(self.checkpoints):
-            if cp.passed:
-                self._cp_lines[i].points = []
-            else:
-                s = CHECKPOINT_RADIUS
-                self._cp_lines[i].points = [
-                    cp.x - s, cp.y - s, cp.x + s, cp.y - s,
-                    cp.x + s, cp.y + s, cp.x - s, cp.y + s,
-                    cp.x - s, cp.y - s,
-                ]
-
-        for i, opp in enumerate(self.opponents):
-            self._opp_translates[i].x = opp.x
-            self._opp_translates[i].y = opp.y
-            self._opp_rotates[i].angle = math.degrees(opp.heading)
-
-        self._p_translate.x = self.player.x
-        self._p_translate.y = self.player.y
-        self._p_rotate.angle = math.degrees(self.player.angle)
-
-
-class RallyApp(App):
-    def build(self):
-        try:
-            return GameWidget()
-        except Exception:
-            err = traceback.format_exc()
-            return Label(
-                text=f"ERROR:\n{err}",
-                font_size='11sp',
-                color=(1, 0.3, 0.3, 1),
-                halign='left',
-                valign='top',
-            )
-
-
-if __name__ == "__main__":
-    RallyApp().run()
+        self.btn_menu = mkbtn(
+            "MENU", (dp(90), dp(45)), {"x": 0.02, "top": 0.98},
+            release=self
